@@ -1,25 +1,31 @@
-# SentinelAI Architecture
+# SentinelAI architecture
 
-## Application Flow
+## Application flow
 
 ```mermaid
 flowchart LR
-    Analyst[Security analyst] --> UI[React + TypeScript dashboard]
+    Analyst[Security analyst] --> UI[React dashboard]
+    Analyst --> Gradio[Optional Gradio review demo]
     UI --> API[FastAPI REST API]
-    API --> DB[(SQLite: synthetic agents, findings, proposals, audit)]
-    API --> PE[Deterministic policy engine]
-    API --> Agent[Bounded review workflow]
-    Agent --> Tools[Profile, evaluation, policy search tools]
-    Tools --> DB
-    Tools --> Policy[Local Markdown policy corpus]
-    Agent -. optional local narrative .-> Ollama[Ollama on localhost]
-    Agent --> Audit[Audit event writer]
-    Audit --> DB
+    Gradio --> API
+    API --> Review[Bounded review workflow]
+    API --> Approvals[Proposal, decision, confirmation]
+    API --> Reports[Audit, log and evaluation reports]
+    Review --> Profile[Load synthetic agent profile]
+    Review --> Engine[Deterministic policy engine]
+    Review --> Search[Keyword policy retrieval]
+    Profile --> DB[(SQLite)]
+    Engine --> DB
+    Search --> Policy[Local Markdown policy corpus]
+    Review -. optional evidence summary .-> Ollama[Local Ollama]
+    Approvals --> DB
+    Reports --> DB
+    Reports --> Evaluation[Evaluation JSON]
 ```
 
-The deterministic engine is the authority for rule matches and numerical scores. The optional Ollama endpoint can summarize only the structured evidence already returned by the tools. If unavailable or malformed, the workflow returns a clearly labeled deterministic fallback.
+For a profile review, the API loads the agent, evaluates ten governance rules, and retrieves matching sections of the local policy. The structured response includes tool inputs and outputs, risk score, findings, recommendations, and policy citations. The rule engine assigns the score by summing finding severity weights of 5, 12, 22, or 32 and capping the total at 100. An optional Ollama model can summarize structured evidence, while the deterministic report supplies the narrative when the model is unavailable. Scores and findings always come from the rule engine. [Governance policy](../backend/app/policies/governance.md)
 
-## Data Model
+## Data model
 
 ```mermaid
 erDiagram
@@ -33,6 +39,7 @@ erDiagram
       json permissions
       json scopes
       json data_categories
+      json events
       int risk_score
       string risk_level
     }
@@ -62,13 +69,28 @@ erDiagram
       json details
       datetime created_at
     }
+    CYBER_LOG {
+      string log_id PK
+      datetime timestamp
+      string organization_name
+      string event_type
+      string severity
+      string mitre_id
+    }
 ```
 
-`AUDIT_EVENT` is append-only through application routes and is intentionally independent of user PII. SQLite initializes at `backend/sentinelai.db` and seed creation is idempotent.
+SQLite initializes at `backend/sentinelai.db` by default. Audit events use an object type and ID to identify workflow activity. Cyber logs are a separate synthetic dataset for the log tab and exports. [Data card](data-card.md)
 
-## Boundaries
+## Human approval
 
-- The agent has three fixed, schema-validated tools; no shell, arbitrary filesystem, external scanning, or live account mutation tools exist.
-- Policy citations point to sections in `backend/app/policies/governance.md`.
-- Proposals are inert records. Approval and explicit apply confirmation are separate requests.
-- Apply operations mutate only local synthetic SQLite rows and are recorded in audit events.
+```mermaid
+stateDiagram-v2
+    [*] --> Pending: analyst proposes a supported change
+    Pending --> Rejected: reviewer rejects
+    Pending --> Approved: reviewer approves
+    Approved --> Applied: reviewer explicitly confirms
+    Rejected --> [*]
+    Applied --> [*]
+```
+
+The review agent uses three fixed tools for profile lookup, rule evaluation, and local policy search. Proposals hold the intended change and evidence. From a supported finding, analysts can propose removing the flagged permission or broad scope, or enabling human approval. Other findings provide recommendations for manual review. The API requires a human decision followed by explicit confirmation and records the resulting action in the local audit trail. Reviewer labels are for demonstration and the local API has no user authentication. [Security boundaries](security.md)
