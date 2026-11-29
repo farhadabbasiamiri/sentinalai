@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Activity,
   ArrowDownToLine,
@@ -89,6 +89,22 @@ const categoryNames: Record<string, string> = {
   "GOV-009": "Duty conflict",
   "GOV-010": "Unapproved activity",
 };
+const registryDefaults = { page: "1", page_size: "100", sort_by: "risk_score", order: "desc" };
+
+function suggestedSimulation(finding: Finding) {
+  if (finding.rule_id === "GOV-003" || finding.rule_id === "GOV-008") {
+    return { change_type: "set_approval", proposed_change: { required: true } };
+  }
+  if (finding.rule_id === "GOV-002") {
+    const scope = finding.evidence.find((value) => value.startsWith("Scope: "))?.slice("Scope: ".length);
+    if (scope) return { change_type: "restrict_scope", proposed_change: { scope } };
+  }
+  if (finding.rule_id === "GOV-001") {
+    const permission = finding.evidence.find((value) => value.startsWith("Permission: "))?.slice("Permission: ".length);
+    if (permission) return { change_type: "remove_permission", proposed_change: { permission } };
+  }
+  return null;
+}
 
 function Badge({ value }: { value: string }) {
   return (
@@ -143,6 +159,8 @@ export default function App() {
   const [riskFilter, setRiskFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [sensitivityFilter, setSensitivityFilter] = useState("");
+  const [toolFilter, setToolFilter] = useState("");
+  const appliedAgentFilters = useRef(new URLSearchParams(registryDefaults));
   const [findingSeverity, setFindingSeverity] = useState("");
   const [findingStatus, setFindingStatus] = useState("open");
   const [policyQuery, setPolicyQuery] = useState("least privilege");
@@ -180,14 +198,7 @@ export default function App() {
       setRules(policyResponse.rules);
       const [agentPage, findingPage, approvalResponse, auditPage] =
         await Promise.all([
-          api.agents(
-            new URLSearchParams({
-              page: "1",
-              page_size: "100",
-              sort_by: "risk_score",
-              order: "desc",
-            }),
-          ),
+          api.agents(appliedAgentFilters.current),
           api.findings(new URLSearchParams({ page: "1", page_size: "100" })),
           api.approvals(),
           api.audit(new URLSearchParams({ page: "1", page_size: "100" })),
@@ -227,7 +238,12 @@ export default function App() {
 
   async function refresh() {
     await loadBase();
-    if (selected) await openAgent(selected.agent_id);
+    if (!selected) return;
+    try {
+      setSelected(await api.agent(selected.agent_id));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to refresh agent");
+    }
   }
   async function openAgent(agentId: string) {
     try {
@@ -254,20 +270,18 @@ export default function App() {
     }
   }
   async function loadAgents() {
-    const params = new URLSearchParams({
-      page: "1",
-      page_size: "100",
-      sort_by: "risk_score",
-      order: "desc",
-    });
+    const params = new URLSearchParams(registryDefaults);
     if (agentQuery) params.set("q", agentQuery);
     if (ownerFilter) params.set("owner", ownerFilter);
     if (riskFilter) params.set("risk", riskFilter);
     if (statusFilter) params.set("status", statusFilter);
     if (sensitivityFilter) params.set("sensitivity", sensitivityFilter);
+    if (toolFilter.trim()) params.set("tool", toolFilter.trim());
     setBusy(true);
     try {
       setAgents((await api.agents(params)).items);
+      appliedAgentFilters.current = params;
+      setError("");
     } catch (reason) {
       setError(
         reason instanceof Error ? reason.message : "Registry query failed",
@@ -300,29 +314,12 @@ export default function App() {
     }
   }
   async function proposeFinding(finding: Finding) {
-    const type =
-      finding.rule_id === "GOV-002"
-        ? "restrict_scope"
-        : finding.rule_id === "GOV-003" || finding.rule_id === "GOV-008"
-          ? "set_approval"
-          : finding.rule_id === "GOV-006"
-            ? "deactivate_agent"
-            : finding.rule_id === "GOV-001"
-              ? "remove_permission"
-              : "set_approval";
-    const change =
-      type === "restrict_scope"
-        ? { scope: "*" }
-        : type === "remove_permission"
-          ? { permission: "delete_records" }
-          : type === "deactivate_agent"
-            ? { status: "inactive" }
-            : { required: true };
+    const simulation = suggestedSimulation(finding);
+    if (!simulation) return;
     try {
       await api.propose(finding.agent_id, {
+        ...simulation,
         finding_id: finding.finding_id,
-        change_type: type,
-        proposed_change: change,
         rationale: finding.remediation,
         evidence: finding.evidence,
       });
@@ -549,6 +546,8 @@ export default function App() {
                   setStatusFilter={setStatusFilter}
                   sensitivityFilter={sensitivityFilter}
                   setSensitivityFilter={setSensitivityFilter}
+                  toolFilter={toolFilter}
+                  setToolFilter={setToolFilter}
                   onSearch={() => void loadAgents()}
                   onOpen={openAgent}
                   onEvaluate={runEvaluation}
@@ -574,16 +573,7 @@ export default function App() {
                   busy={busy}
                   onBack={() => setPage("Agent registry")}
                   onEvaluate={runEvaluation}
-                  onPropose={async (agent) => {
-                    const finding = agent.findings?.find(
-                      (item) => item.status === "open",
-                    );
-                    if (finding) await proposeFinding(finding);
-                    else
-                      setError(
-                        "Run a review first to generate an evidence-linked remediation proposal.",
-                      );
-                  }}
+                  onPropose={proposeFinding}
                 />
               )}
               {page === "Governance findings" && (
@@ -952,6 +942,8 @@ function Registry({
   setStatusFilter,
   sensitivityFilter,
   setSensitivityFilter,
+  toolFilter,
+  setToolFilter,
   onSearch,
   onOpen,
   onEvaluate,
@@ -969,18 +961,18 @@ function Registry({
   setStatusFilter: (v: string) => void;
   sensitivityFilter: string;
   setSensitivityFilter: (v: string) => void;
+  toolFilter: string;
+  setToolFilter: (v: string) => void;
   onSearch: () => void;
   onOpen: (id: string) => void;
   onEvaluate: (id: string) => void;
   onReview: () => void;
 }) {
-  const [toolFilter, setToolFilter] = useState("");
   const [sortBy, setSortBy] = useState("risk_score");
   const [sortOrder, setSortOrder] = useState("desc");
   const [registryPage, setRegistryPage] = useState(1);
   const pageSize = 10;
-  const filteredAgents = agents
-    .filter((agent) => !toolFilter || agent.tools.includes(toolFilter))
+  const filteredAgents = [...agents]
     .sort((left, right) => {
       const leftValue = sortBy === "name" ? left.name : sortBy === "last_activity" ? left.last_activity ?? "" : left.risk_score;
       const rightValue = sortBy === "name" ? right.name : sortBy === "last_activity" ? right.last_activity ?? "" : right.risk_score;
@@ -1060,10 +1052,8 @@ function Registry({
             aria-label="Filter by assigned tool"
             placeholder="Assigned tool"
             value={toolFilter}
-            onChange={(e) => {
-              setToolFilter(e.target.value);
-              setRegistryPage(1);
-            }}
+            onChange={(e) => setToolFilter(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && submitSearch()}
           />
           <select className="select" aria-label="Sort agents by" value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
             <option value="risk_score">Sort: risk score</option>
@@ -1415,7 +1405,7 @@ function AgentDetail({
   busy: boolean;
   onBack: () => void;
   onEvaluate: (id: string) => void;
-  onPropose: (agent: Agent & { findings?: Finding[] }) => void;
+  onPropose: (finding: Finding) => void;
 }) {
   if (!agent)
     return (
@@ -1423,6 +1413,9 @@ function AgentDetail({
         Choose an agent from the registry to inspect its permissions.
       </div>
     );
+  const proposalFinding = agent.findings?.find(
+    (finding) => finding.status === "open" && suggestedSimulation(finding),
+  );
   return (
     <div className="content-grid">
       <div style={{ display: "flex", gap: 8 }}>
@@ -1436,9 +1429,11 @@ function AgentDetail({
         >
           <RefreshCw size={14} /> Run deterministic review
         </button>
-        <button className="btn primary" onClick={() => onPropose(agent)}>
-          <ClipboardCheck size={14} /> Propose remediation
-        </button>
+        {proposalFinding && (
+          <button className="btn primary" onClick={() => onPropose(proposalFinding)}>
+            <ClipboardCheck size={14} /> Propose remediation
+          </button>
+        )}
       </div>
       <div className="detail-grid">
         <div className="panel">
@@ -1669,13 +1664,15 @@ function FindingsView({
                         <Check size={13} />
                       </button>
                     )}
-                    <button
-                      className="btn small"
-                      title="Propose remediation"
-                      onClick={() => onPropose(finding)}
-                    >
-                      <ClipboardCheck size={13} />
-                    </button>
+                    {finding.status !== "resolved" && suggestedSimulation(finding) && (
+                      <button
+                        className="btn small"
+                        title="Propose remediation"
+                        onClick={() => onPropose(finding)}
+                      >
+                        <ClipboardCheck size={13} />
+                      </button>
+                    )}
                   </div>
                 </td>
               </tr>
@@ -1890,14 +1887,16 @@ function ApprovalsView({
               </div>
               <p>{item.rationale}</p>
               <div className="config-compare">
-                <div className="config-box">
-                  <small>Current configuration</small>
+                <details className="config-box">
+                  <summary>Current configuration</summary>
                   <code>
                     {JSON.stringify(item.current_configuration, null, 2)}
                   </code>
-                </div>
+                </details>
                 <div className="config-box">
                   <small>Proposed change</small>
+                  {item.change_type === "restrict_scope" && <p>Remove the selected scope from the synthetic profile.</p>}
+                  {item.change_type === "remove_permission" && <p>Remove the selected permission from the synthetic profile.</p>}
                   <code>{JSON.stringify(item.proposed_change, null, 2)}</code>
                 </div>
               </div>

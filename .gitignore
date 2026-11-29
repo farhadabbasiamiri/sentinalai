@@ -8,3 +8,13 @@ dist/
 *.tsbuildinfo
 .env
 backend/sentinelai.db
+backend/sentinelai-demo*.db
+
+# test, coverage and security-scan output
+.coverage
+coverage.xml
+htmlcov/
+pytest-report.xml
+pip-audit*.json
+bandit-report.*
+frontend/test-results/

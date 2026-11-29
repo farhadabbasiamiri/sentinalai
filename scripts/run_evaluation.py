@@ -126,9 +126,10 @@ def run():
 
     test = subprocess.run([sys.executable, "-m", "pytest", "backend/tests", "-q", "--tb=short"], cwd=ROOT, capture_output=True, text=True)
     test_output = test.stdout + test.stderr
-    match = re.search(r"(\d+) passed(?:, (\d+) failed)?(?:, (\d+) errors?)?", test_output)
-    passed = int(match.group(1)) if match else 0
-    failed = (int(match.group(2) or 0) + int(match.group(3) or 0)) if match else 0
+    test_summary = test_output.strip().rpartition("\n")[2]
+    test_counts = {status: int(count) for count, status in re.findall(r"\b(\d+) (passed|failed|errors?)\b", test_summary)}
+    passed = test_counts.get("passed", 0)
+    failed = sum(test_counts.get(status, 0) for status in ("failed", "error", "errors"))
     test_rate = round(passed / (passed + failed), 4) if passed + failed else 0.0
     result = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -156,7 +157,9 @@ def run():
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(result, indent=2), encoding="utf-8")
     print(json.dumps(result, indent=2))
-    if test.returncode or not all(workflow_checks.values()):
+    if test.returncode:
+        print(test_output, file=sys.stderr)
+    if test.returncode or not passed or not all(workflow_checks.values()):
         raise SystemExit(1)
 
 
