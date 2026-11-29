@@ -121,7 +121,9 @@ tr:hover td { background: #1b2a2e; }
 .approval-card p { color: #91a19b; font-size: 11px; line-height: 1.5; margin: 7px 0; }
 .config-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 11px 0; }
 .config-box { background: #111c20; border: 1px solid #2d3d40; padding: 9px; border-radius: 4px; }
-.config-box small { display: block; color: #788983; text-transform: uppercase; font-size: 9px; margin-bottom: 6px; }
+.config-box small, .config-box summary { color: #a3b0aa; text-transform: uppercase; font-size: 10px; margin-bottom: 6px; }
+.config-box small { display: block; }
+.config-box summary { cursor: pointer; }
 .config-box code { color: #cbd7d1; font-size: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .approval-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
 .policy-copy { color: #a8b5af; font-size: 12px; line-height: 1.75; white-space: pre-line; }

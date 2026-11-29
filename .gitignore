@@ -8,6 +8,7 @@ dist/
 *.tsbuildinfo
 .env
 backend/sentinelai.db
+backend/sentinelai-demo*.db
 
 # test, coverage and security-scan output
 .coverage
