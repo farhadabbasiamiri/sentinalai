@@ -6,4 +6,4 @@ sqlalchemy>=2.1.9,<3.0; python_version >= "3.11"
 pydantic>=2.8,<3.0
 httpx>=0.28.1,<1.0
 # pytest 9.0.3+ fixes the advisories reported against pytest 8.x (see docs/testing.md)
-pytest>=9.0.3,<10.0
+pytest>=9.2.0,<10.0
